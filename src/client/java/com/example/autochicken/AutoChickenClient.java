@@ -23,7 +23,11 @@ import java.util.Set;
 public class AutoChickenClient implements ClientModInitializer {
     private static final double SEARCH_RADIUS = 16.0;
     private static final double REACH = 2.6;
-    private static final int MAX_TARGET_TICKS = 300; // 15 detik, lewat itu ayam dilewati
+    private static final int MAX_TARGET_TICKS = 600; // 30 detik, lewat itu ayam dilewati
+
+    // Jeda antar klik kanan (20 tick = 1 detik). 100 tick = 5 detik.
+    private static final int CLICK_DELAY_MIN = 100;
+    private static final int CLICK_DELAY_RANDOM = 10;
 
     private static final float TURN_SMOOTH = 0.25f;
     private static final float MAX_YAW_STEP = 10f;
@@ -32,6 +36,7 @@ public class AutoChickenClient implements ClientModInitializer {
     private static KeyBinding toggleKey;
     private static boolean enabled = false;
     private static int cooldown = 0;
+    private static int clickTimer = 0;
     private static final Random RNG = new Random();
 
     private static final Set<Integer> skipped = new HashSet<>();
@@ -64,11 +69,16 @@ public class AutoChickenClient implements ClientModInitializer {
             skipped.clear();
             targetId = -1;
             cooldown = 0;
+            clickTimer = 0;
             client.player.sendMessage(
                     Text.literal("AutoChicken: " + (enabled ? "ON" : "OFF")), true);
             if (!enabled) releaseAll(client);
         }
         if (!enabled) return;
+
+        // Tombol klik kanan hanya ditekan 1 tick: lepas di tick berikutnya
+        boolean wasClicking = client.options.useKey.isPressed();
+        if (wasClicking) client.options.useKey.setPressed(false);
 
         // Jeda singkat setelah ayam mati
         if (cooldown > 0) {
@@ -89,7 +99,7 @@ public class AutoChickenClient implements ClientModInitializer {
                 targetTicks++;
                 if (targetTicks > MAX_TARGET_TICKS
                         || player.distanceTo(found) > SEARCH_RADIUS * 1.5) {
-                    skipped.add(targetId); // tidak tercapai/tidak mati, lewati
+                    skipped.add(targetId);
                     targetId = -1;
                     releaseAll(client);
                 } else {
@@ -120,6 +130,7 @@ public class AutoChickenClient implements ClientModInitializer {
             chicken = nearest.get();
             targetId = chicken.getId();
             targetTicks = 0;
+            clickTimer = 0; // ayam baru: klik pertama langsung saat sampai
         }
 
         // Menoleh halus ke arah ayam
@@ -143,18 +154,20 @@ public class AutoChickenClient implements ClientModInitializer {
         float absYaw = Math.abs(yawDiff);
 
         if (dist > REACH) {
-            // Jalan mendekat, tahan klik kanan dilepas
             boolean facing = absYaw < 40f;
-            client.options.useKey.setPressed(false);
             client.options.forwardKey.setPressed(facing);
             client.options.sprintKey.setPressed(facing && dist > 6.0 && absYaw < 20f);
             client.options.jumpKey.setPressed(facing && player.horizontalCollision);
         } else {
-            // Sudah dekat: berhenti jalan, tahan klik kanan ke ayam
             client.options.forwardKey.setPressed(false);
             client.options.sprintKey.setPressed(false);
             client.options.jumpKey.setPressed(false);
-            client.options.useKey.setPressed(absYaw < 15f);
+
+            if (clickTimer > 0) clickTimer--;
+            if (clickTimer == 0 && absYaw < 15f && !wasClicking) {
+                client.options.useKey.setPressed(true); // satu klik kanan
+                clickTimer = CLICK_DELAY_MIN + RNG.nextInt(CLICK_DELAY_RANDOM);
+            }
         }
     }
-                                        }
+}
