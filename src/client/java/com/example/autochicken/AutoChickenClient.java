@@ -23,15 +23,23 @@ import java.util.Random;
 import java.util.Set;
 
 public class AutoChickenClient implements ClientModInitializer {
+    // ===== PENGATURAN (20 tick = 1 detik) =====
     private static final double SEARCH_RADIUS = 16.0;
-    private static final double CLICK_REACH = 2.6;  // boleh klik kalau kursor kena ayam
-    private static final double STOP_DIST = 1.7;    // berhenti maju kalau sudah sedekat ini
-    private static final int FORCE_CLICK_TICKS = 20; // 1 detik menatap tanpa kena -> klik paksa
-    private static final int MAX_TARGET_TICKS = 1200; // 60 detik, pengaman kalau ayam tidak pernah mati
+    private static final double CLICK_REACH = 2.6;     // boleh klik kalau kursor kena ayam
+    private static final double STOP_DIST = 1.7;       // berhenti maju kalau sudah sedekat ini
+    private static final boolean USE_SPRINT = false;   // true = boleh lari kalau ayam jauh
 
-    private static final float TURN_SMOOTH = 0.25f;
-    private static final float MAX_YAW_STEP = 10f;
-    private static final float MAX_PITCH_STEP = 6f;
+    private static final int CLICK_DELAY_MIN = 12;     // jeda sebelum klik setelah kursor kena ayam
+    private static final int CLICK_DELAY_RANDOM = 12;  // + acak 0 sampai 12 tick
+    private static final int POST_KILL_MIN = 20;       // jeda setelah ayam mati sebelum cari ayam lain
+    private static final int POST_KILL_RANDOM = 20;
+    private static final int FORCE_CLICK_TICKS = 60;   // 3 detik menatap tanpa kena -> klik paksa
+    private static final int MAX_TARGET_TICKS = 1200;  // 60 detik, pengaman kalau ayam tidak pernah mati
+
+    private static final float TURN_SMOOTH = 0.15f;    // makin kecil = makin pelan
+    private static final float MAX_YAW_STEP = 6f;
+    private static final float MAX_PITCH_STEP = 4f;
+    // ==========================================
 
     private static KeyBinding toggleKey;
     private static boolean enabled = false;
@@ -43,6 +51,8 @@ public class AutoChickenClient implements ClientModInitializer {
     private static int targetId = -1;
     private static int targetTicks = 0;
     private static int nearTicks = 0;
+    private static int aimedTicks = 0;
+    private static int clickDelay = 0;
     private static boolean clickedTarget = false; // sudah diklik 1x -> tunggu sampai mati
 
     @Override
@@ -74,6 +84,7 @@ public class AutoChickenClient implements ClientModInitializer {
             cooldown = 0;
             pressTicks = 0;
             nearTicks = 0;
+            aimedTicks = 0;
             client.player.sendMessage(
                     Text.literal("AutoChicken: " + (enabled ? "ON" : "OFF")), true);
             if (!enabled) releaseAll(client);
@@ -87,7 +98,7 @@ public class AutoChickenClient implements ClientModInitializer {
             return;
         }
 
-        // Jeda sangat singkat setelah ayam mati
+        // Jeda setelah ayam mati
         if (cooldown > 0) {
             cooldown--;
             releaseAll(client);
@@ -117,7 +128,7 @@ public class AutoChickenClient implements ClientModInitializer {
                 // Ayam mati atau hilang -> cari ayam berikutnya
                 targetId = -1;
                 clickedTarget = false;
-                cooldown = 5 + RNG.nextInt(6);
+                cooldown = POST_KILL_MIN + RNG.nextInt(POST_KILL_RANDOM);
                 releaseAll(client);
                 return;
             }
@@ -140,6 +151,8 @@ public class AutoChickenClient implements ClientModInitializer {
             targetId = chicken.getId();
             targetTicks = 0;
             nearTicks = 0;
+            aimedTicks = 0;
+            clickDelay = CLICK_DELAY_MIN + RNG.nextInt(CLICK_DELAY_RANDOM);
             clickedTarget = false;
         }
 
@@ -181,33 +194,39 @@ public class AutoChickenClient implements ClientModInitializer {
         if (dist > CLICK_REACH) {
             // Masih jauh: jalan mendekat
             nearTicks = 0;
+            aimedTicks = 0;
             client.options.forwardKey.setPressed(facing);
-            client.options.sprintKey.setPressed(facing && dist > 6.0 && absYaw < 20f);
+            client.options.sprintKey.setPressed(USE_SPRINT && facing && dist > 6.0 && absYaw < 20f);
             client.options.jumpKey.setPressed(facing && player.horizontalCollision);
-        } else if (aimed != null) {
-            // Kursor kena ayam: berhenti dan klik kanan 1x
-            client.options.forwardKey.setPressed(false);
-            client.options.sprintKey.setPressed(false);
-            client.options.jumpKey.setPressed(false);
-            targetId = aimed.getId();
-            client.options.useKey.setPressed(true);
-            pressTicks = 3;
-            clickedTarget = true;
         } else {
-            // Dekat tapi kursor belum kena
-            nearTicks++;
             client.options.sprintKey.setPressed(false);
             client.options.jumpKey.setPressed(false);
-            if (nearTicks > FORCE_CLICK_TICKS) {
-                // Terlalu lama menatap: klik paksa ke ayam target
+
+            if (aimed != null) {
+                // Kursor kena ayam: berhenti, tunggu sebentar, lalu klik kanan 1x
                 client.options.forwardKey.setPressed(false);
-                client.interactionManager.interactEntity(player, chicken, Hand.MAIN_HAND);
-                client.options.useKey.setPressed(true);
-                pressTicks = 3;
-                clickedTarget = true;
+                aimedTicks++;
+                if (aimedTicks >= clickDelay) {
+                    targetId = aimed.getId();
+                    client.options.useKey.setPressed(true);
+                    pressTicks = 3;
+                    clickedTarget = true;
+                }
             } else {
-                client.options.forwardKey.setPressed(facing && dist > STOP_DIST);
+                // Dekat tapi kursor belum kena
+                if (aimedTicks > 0) aimedTicks--;
+                nearTicks++;
+                if (nearTicks > FORCE_CLICK_TICKS) {
+                    // Terlalu lama menatap: klik paksa ke ayam target
+                    client.options.forwardKey.setPressed(false);
+                    client.interactionManager.interactEntity(player, chicken, Hand.MAIN_HAND);
+                    client.options.useKey.setPressed(true);
+                    pressTicks = 3;
+                    clickedTarget = true;
+                } else {
+                    client.options.forwardKey.setPressed(facing && dist > STOP_DIST);
+                }
             }
         }
     }
-}
+                }
