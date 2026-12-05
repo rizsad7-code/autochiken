@@ -25,6 +25,7 @@ import java.util.Set;
 public class AutoChickenClient implements ClientModInitializer {
     private static final double SEARCH_RADIUS = 16.0;
     private static final double REACH = 2.8;
+    private static final int MAX_TARGET_TICKS = 200; // 10 detik, lewat itu ayam dilewati
 
     private static final float TURN_SMOOTH = 0.25f;
     private static final float MAX_YAW_STEP = 10f;
@@ -35,8 +36,9 @@ public class AutoChickenClient implements ClientModInitializer {
     private static int cooldown = 0;
     private static final Random RNG = new Random();
 
-    // Ayam yang sudah diklik (disimpan lewat ID entity)
     private static final Set<Integer> clicked = new HashSet<>();
+    private static int targetId = -1;
+    private static int targetTicks = 0;
 
     @Override
     public void onInitializeClient() {
@@ -61,6 +63,7 @@ public class AutoChickenClient implements ClientModInitializer {
         while (toggleKey.wasPressed()) {
             enabled = !enabled;
             clicked.clear();
+            targetId = -1;
             cooldown = 0;
             client.player.sendMessage(
                     Text.literal("AutoChicken: " + (enabled ? "ON" : "OFF")), true);
@@ -68,31 +71,53 @@ public class AutoChickenClient implements ClientModInitializer {
         }
         if (!enabled) return;
 
-        // Diam sebentar setelah klik
         if (cooldown > 0) {
             cooldown--;
             stopMoving(client);
             return;
         }
 
-        // Buang ID ayam yang sudah tidak ada
         clicked.removeIf(id -> client.world.getEntityById(id) == null);
 
         var player = client.player;
-        Box area = player.getBoundingBox().expand(SEARCH_RADIUS);
+        ChickenEntity chicken = null;
 
-        Optional<ChickenEntity> target = client.world
-                .getEntitiesByClass(ChickenEntity.class, area,
-                        c -> c.isAlive() && !clicked.contains(c.getId()))
-                .stream()
-                .min(Comparator.comparingDouble(player::squaredDistanceTo));
-
-        if (target.isEmpty()) {
-            stopMoving(client);
-            return;
+        // 1) Pakai target yang sudah dikunci kalau masih valid
+        if (targetId != -1) {
+            var locked = client.world.getEntityById(targetId);
+            if (locked instanceof ChickenEntity found
+                    && found.isAlive()
+                    && !clicked.contains(targetId)
+                    && player.distanceTo(found) <= SEARCH_RADIUS * 1.5) {
+                targetTicks++;
+                if (targetTicks > MAX_TARGET_TICKS) {
+                    clicked.add(targetId); // terlalu lama, lewati ayam ini
+                    targetId = -1;
+                } else {
+                    chicken = found;
+                }
+            } else {
+                targetId = -1;
+            }
         }
 
-        ChickenEntity chicken = target.get();
+        // 2) Kalau belum ada target, pilih ayam terdekat yang belum diklik lalu kunci
+        if (chicken == null) {
+            Box area = player.getBoundingBox().expand(SEARCH_RADIUS);
+            Optional<ChickenEntity> nearest = client.world
+                    .getEntitiesByClass(ChickenEntity.class, area,
+                            c -> c.isAlive() && !clicked.contains(c.getId()))
+                    .stream()
+                    .min(Comparator.comparingDouble(player::squaredDistanceTo));
+
+            if (nearest.isEmpty()) {
+                stopMoving(client);
+                return;
+            }
+            chicken = nearest.get();
+            targetId = chicken.getId();
+            targetTicks = 0;
+        }
 
         double dx = chicken.getX() - player.getX();
         double dy = (chicken.getY() + chicken.getHeight() / 2) - player.getEyeY();
@@ -130,8 +155,9 @@ public class AutoChickenClient implements ClientModInitializer {
                 if (!result.isAccepted()) {
                     client.interactionManager.interactEntity(player, chicken, Hand.MAIN_HAND);
                 }
-                clicked.add(chicken.getId());      // tandai: sudah diklik
-                cooldown = 15 + RNG.nextInt(15);   // diam sekitar 0,75 - 1,5 detik
+                clicked.add(chicken.getId());
+                targetId = -1;
+                cooldown = 15 + RNG.nextInt(15);
             }
         }
     }
