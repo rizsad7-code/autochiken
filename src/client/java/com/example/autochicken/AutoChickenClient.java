@@ -17,8 +17,10 @@ import net.minecraft.util.math.MathHelper;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 
 public class AutoChickenClient implements ClientModInitializer {
     private static final double SEARCH_RADIUS = 16.0;
@@ -32,6 +34,9 @@ public class AutoChickenClient implements ClientModInitializer {
     private static boolean enabled = false;
     private static int cooldown = 0;
     private static final Random RNG = new Random();
+
+    // Ayam yang sudah diklik (disimpan lewat ID entity)
+    private static final Set<Integer> clicked = new HashSet<>();
 
     @Override
     public void onInitializeClient() {
@@ -55,18 +60,30 @@ public class AutoChickenClient implements ClientModInitializer {
 
         while (toggleKey.wasPressed()) {
             enabled = !enabled;
+            clicked.clear();
+            cooldown = 0;
             client.player.sendMessage(
                     Text.literal("AutoChicken: " + (enabled ? "ON" : "OFF")), true);
             if (!enabled) stopMoving(client);
         }
         if (!enabled) return;
-        if (cooldown > 0) cooldown--;
+
+        // Diam sebentar setelah klik
+        if (cooldown > 0) {
+            cooldown--;
+            stopMoving(client);
+            return;
+        }
+
+        // Buang ID ayam yang sudah tidak ada
+        clicked.removeIf(id -> client.world.getEntityById(id) == null);
 
         var player = client.player;
         Box area = player.getBoundingBox().expand(SEARCH_RADIUS);
 
         Optional<ChickenEntity> target = client.world
-                .getEntitiesByClass(ChickenEntity.class, area, c -> c.isAlive())
+                .getEntitiesByClass(ChickenEntity.class, area,
+                        c -> c.isAlive() && !clicked.contains(c.getId()))
                 .stream()
                 .min(Comparator.comparingDouble(player::squaredDistanceTo));
 
@@ -103,7 +120,7 @@ public class AutoChickenClient implements ClientModInitializer {
             client.options.jumpKey.setPressed(facing && player.horizontalCollision);
         } else {
             stopMoving(client);
-            if (cooldown == 0 && absYaw < 12f) {
+            if (absYaw < 12f) {
                 ActionResult result = ActionResult.PASS;
                 if (client.crosshairTarget instanceof EntityHitResult ehr
                         && ehr.getEntity() == chicken) {
@@ -113,7 +130,8 @@ public class AutoChickenClient implements ClientModInitializer {
                 if (!result.isAccepted()) {
                     client.interactionManager.interactEntity(player, chicken, Hand.MAIN_HAND);
                 }
-                cooldown = 8 + RNG.nextInt(12);
+                clicked.add(chicken.getId());      // tandai: sudah diklik
+                cooldown = 15 + RNG.nextInt(15);   // diam sekitar 0,75 - 1,5 detik
             }
         }
     }
