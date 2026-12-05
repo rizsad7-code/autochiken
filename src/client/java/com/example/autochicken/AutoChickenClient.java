@@ -69,7 +69,7 @@ public class AutoChickenClient implements ClientModInitializer {
         ChickenEntity chicken = target.get();
 
         Vec3d eye = player.getEyePos();
-        Vec3d dest = chicken.getPos().add(0, chicken.getHeight() / 2, 0);
+        Vec3d dest = new Vec3d(chicken.getX(), chicken.getY() + chicken.getHeight() / 2, chicken.getZ());
         double dx = dest.x - eye.x, dy = dest.y - eye.y, dz = dest.z - eye.z;
         double flat = Math.sqrt(dx * dx + dz * dz);
         player.setYaw((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0));
