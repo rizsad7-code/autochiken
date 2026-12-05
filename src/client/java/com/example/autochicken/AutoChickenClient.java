@@ -9,6 +9,7 @@ import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.passive.ChickenEntity;
 import net.minecraft.text.Text;
+import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.math.Box;
@@ -23,8 +24,9 @@ import java.util.Set;
 
 public class AutoChickenClient implements ClientModInitializer {
     private static final double SEARCH_RADIUS = 16.0;
-    private static final double CLICK_REACH = 2.6;  // mulai boleh klik kalau kursor kena ayam
+    private static final double CLICK_REACH = 2.6;  // boleh klik kalau kursor kena ayam
     private static final double STOP_DIST = 1.7;    // berhenti maju kalau sudah sedekat ini
+    private static final int FORCE_CLICK_TICKS = 20; // 1 detik menatap tanpa kena -> klik paksa
     private static final int MAX_TARGET_TICKS = 1200; // 60 detik, pengaman kalau ayam tidak pernah mati
 
     private static final float TURN_SMOOTH = 0.25f;
@@ -40,6 +42,7 @@ public class AutoChickenClient implements ClientModInitializer {
     private static final Set<Integer> skipped = new HashSet<>();
     private static int targetId = -1;
     private static int targetTicks = 0;
+    private static int nearTicks = 0;
     private static boolean clickedTarget = false; // sudah diklik 1x -> tunggu sampai mati
 
     @Override
@@ -70,6 +73,7 @@ public class AutoChickenClient implements ClientModInitializer {
             clickedTarget = false;
             cooldown = 0;
             pressTicks = 0;
+            nearTicks = 0;
             client.player.sendMessage(
                     Text.literal("AutoChicken: " + (enabled ? "ON" : "OFF")), true);
             if (!enabled) releaseAll(client);
@@ -135,6 +139,7 @@ public class AutoChickenClient implements ClientModInitializer {
             chicken = nearest.get();
             targetId = chicken.getId();
             targetTicks = 0;
+            nearTicks = 0;
             clickedTarget = false;
         }
 
@@ -164,27 +169,45 @@ public class AutoChickenClient implements ClientModInitializer {
         double dist = player.distanceTo(chicken);
         float absYaw = Math.abs(yawDiff);
         boolean facing = absYaw < 40f;
-        boolean onTarget = client.crosshairTarget instanceof EntityHitResult ehr
-                && ehr.getEntity() == chicken;
+
+        // Ayam yang sedang tepat di kursor (ayam mana pun)
+        ChickenEntity aimed = null;
+        if (client.crosshairTarget instanceof EntityHitResult ehr
+                && ehr.getEntity() instanceof ChickenEntity hitChicken
+                && hitChicken.isAlive()) {
+            aimed = hitChicken;
+        }
 
         if (dist > CLICK_REACH) {
             // Masih jauh: jalan mendekat
+            nearTicks = 0;
             client.options.forwardKey.setPressed(facing);
             client.options.sprintKey.setPressed(facing && dist > 6.0 && absYaw < 20f);
             client.options.jumpKey.setPressed(facing && player.horizontalCollision);
-        } else if (onTarget) {
-            // Kursor tepat di ayam: berhenti dan klik kanan 1x
+        } else if (aimed != null) {
+            // Kursor kena ayam: berhenti dan klik kanan 1x
             client.options.forwardKey.setPressed(false);
             client.options.sprintKey.setPressed(false);
             client.options.jumpKey.setPressed(false);
+            targetId = aimed.getId();
             client.options.useKey.setPressed(true);
             pressTicks = 3;
             clickedTarget = true;
         } else {
-            // Sudah dekat tapi kursor belum kena: terus maju pelan sampai kena
+            // Dekat tapi kursor belum kena
+            nearTicks++;
             client.options.sprintKey.setPressed(false);
             client.options.jumpKey.setPressed(false);
-            client.options.forwardKey.setPressed(facing && dist > STOP_DIST);
+            if (nearTicks > FORCE_CLICK_TICKS) {
+                // Terlalu lama menatap: klik paksa ke ayam target
+                client.options.forwardKey.setPressed(false);
+                client.interactionManager.interactEntity(player, chicken, Hand.MAIN_HAND);
+                client.options.useKey.setPressed(true);
+                pressTicks = 3;
+                clickedTarget = true;
+            } else {
+                client.options.forwardKey.setPressed(facing && dist > STOP_DIST);
+            }
         }
     }
-                }
+}
