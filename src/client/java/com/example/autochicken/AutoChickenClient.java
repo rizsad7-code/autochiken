@@ -23,10 +23,10 @@ import java.util.Set;
 public class AutoChickenClient implements ClientModInitializer {
     private static final double SEARCH_RADIUS = 16.0;
     private static final double REACH = 2.6;
-    private static final int MAX_TARGET_TICKS = 1200; // 60 detik, lewat itu ayam dilewati
+    private static final int MAX_TARGET_TICKS = 1800; // 90 detik, lewat itu ayam dilewati
 
-    // Jeda antar klik kanan (20 tick = 1 detik). 200 tick = 10 detik.
-    private static final int CLICK_DELAY_MIN = 200;
+    // Jeda antar klik kanan (20 tick = 1 detik). 300 tick = 15 detik.
+    private static final int CLICK_DELAY_MIN = 300;
     private static final int CLICK_DELAY_RANDOM = 10;
 
     private static final float TURN_SMOOTH = 0.25f;
