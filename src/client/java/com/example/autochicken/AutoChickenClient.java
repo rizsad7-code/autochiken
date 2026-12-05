@@ -8,8 +8,10 @@ import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.passive.ChickenEntity;
 import net.minecraft.text.Text;
+import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import org.lwjgl.glfw.GLFW;
@@ -20,10 +22,10 @@ import java.util.Random;
 
 public class AutoChickenClient implements ClientModInitializer {
     private static final double SEARCH_RADIUS = 16.0;
-    private static final double REACH = 2.5;
+    private static final double REACH = 2.8;
 
-    private static final float TURN_SMOOTH = 0.25f; // makin kecil = makin pelan/halus
-    private static final float MAX_YAW_STEP = 10f;  // derajat maksimal per tick
+    private static final float TURN_SMOOTH = 0.25f;
+    private static final float MAX_YAW_STEP = 10f;
     private static final float MAX_PITCH_STEP = 6f;
 
     private static KeyBinding toggleKey;
@@ -75,7 +77,6 @@ public class AutoChickenClient implements ClientModInitializer {
 
         ChickenEntity chicken = target.get();
 
-        // Hitung arah ke ayam
         double dx = chicken.getX() - player.getX();
         double dy = (chicken.getY() + chicken.getHeight() / 2) - player.getEyeY();
         double dz = chicken.getZ() - player.getZ();
@@ -87,7 +88,6 @@ public class AutoChickenClient implements ClientModInitializer {
         float yawDiff = MathHelper.wrapDegrees(targetYaw - player.getYaw());
         float pitchDiff = targetPitch - player.getPitch();
 
-        // Menoleh perlahan (ease-out), bukan langsung "snap"
         player.setYaw(player.getYaw()
                 + MathHelper.clamp(yawDiff * TURN_SMOOTH, -MAX_YAW_STEP, MAX_YAW_STEP));
         player.setPitch(player.getPitch()
@@ -97,16 +97,22 @@ public class AutoChickenClient implements ClientModInitializer {
         float absYaw = Math.abs(yawDiff);
 
         if (dist > REACH) {
-            // Jalan hanya kalau sudah cukup menghadap ayam
             boolean facing = absYaw < 40f;
             client.options.forwardKey.setPressed(facing);
             client.options.sprintKey.setPressed(facing && dist > 6.0 && absYaw < 20f);
             client.options.jumpKey.setPressed(facing && player.horizontalCollision);
         } else {
             stopMoving(client);
-            // Klik kanan setelah benar-benar menghadap, dengan jeda acak biar natural
             if (cooldown == 0 && absYaw < 12f) {
-                client.interactionManager.interactEntity(player, chicken, Hand.MAIN_HAND);
+                ActionResult result = ActionResult.PASS;
+                if (client.crosshairTarget instanceof EntityHitResult ehr
+                        && ehr.getEntity() == chicken) {
+                    result = client.interactionManager.interactEntityAtLocation(
+                            player, chicken, ehr, Hand.MAIN_HAND);
+                }
+                if (!result.isAccepted()) {
+                    client.interactionManager.interactEntity(player, chicken, Hand.MAIN_HAND);
+                }
                 cooldown = 8 + RNG.nextInt(12);
             }
         }
