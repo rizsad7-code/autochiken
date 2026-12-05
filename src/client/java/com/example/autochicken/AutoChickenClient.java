@@ -6,12 +6,10 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.passive.ChickenEntity;
 import net.minecraft.text.Text;
-import net.minecraft.util.ActionResult;
-import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
-import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import org.lwjgl.glfw.GLFW;
@@ -24,8 +22,8 @@ import java.util.Set;
 
 public class AutoChickenClient implements ClientModInitializer {
     private static final double SEARCH_RADIUS = 16.0;
-    private static final double REACH = 2.8;
-    private static final int MAX_TARGET_TICKS = 200; // 10 detik, lewat itu ayam dilewati
+    private static final double REACH = 2.6;
+    private static final int MAX_TARGET_TICKS = 300; // 15 detik, lewat itu ayam dilewati
 
     private static final float TURN_SMOOTH = 0.25f;
     private static final float MAX_YAW_STEP = 10f;
@@ -36,7 +34,7 @@ public class AutoChickenClient implements ClientModInitializer {
     private static int cooldown = 0;
     private static final Random RNG = new Random();
 
-    private static final Set<Integer> clicked = new HashSet<>();
+    private static final Set<Integer> skipped = new HashSet<>();
     private static int targetId = -1;
     private static int targetTicks = 0;
 
@@ -51,10 +49,11 @@ public class AutoChickenClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(this::onTick);
     }
 
-    private void stopMoving(MinecraftClient client) {
+    private void releaseAll(MinecraftClient client) {
         client.options.forwardKey.setPressed(false);
         client.options.jumpKey.setPressed(false);
         client.options.sprintKey.setPressed(false);
+        client.options.useKey.setPressed(false);
     }
 
     private void onTick(MinecraftClient client) {
@@ -62,56 +61,60 @@ public class AutoChickenClient implements ClientModInitializer {
 
         while (toggleKey.wasPressed()) {
             enabled = !enabled;
-            clicked.clear();
+            skipped.clear();
             targetId = -1;
             cooldown = 0;
             client.player.sendMessage(
                     Text.literal("AutoChicken: " + (enabled ? "ON" : "OFF")), true);
-            if (!enabled) stopMoving(client);
+            if (!enabled) releaseAll(client);
         }
         if (!enabled) return;
 
+        // Jeda singkat setelah ayam mati
         if (cooldown > 0) {
             cooldown--;
-            stopMoving(client);
+            releaseAll(client);
             return;
         }
 
-        clicked.removeIf(id -> client.world.getEntityById(id) == null);
+        skipped.removeIf(id -> client.world.getEntityById(id) == null);
 
         var player = client.player;
         ChickenEntity chicken = null;
 
-        // 1) Pakai target yang sudah dikunci kalau masih valid
+        // 1) Lanjutkan target yang sudah dikunci sampai mati
         if (targetId != -1) {
-            var locked = client.world.getEntityById(targetId);
-            if (locked instanceof ChickenEntity found
-                    && found.isAlive()
-                    && !clicked.contains(targetId)
-                    && player.distanceTo(found) <= SEARCH_RADIUS * 1.5) {
+            Entity locked = client.world.getEntityById(targetId);
+            if (locked instanceof ChickenEntity found && found.isAlive()) {
                 targetTicks++;
-                if (targetTicks > MAX_TARGET_TICKS) {
-                    clicked.add(targetId); // terlalu lama, lewati ayam ini
+                if (targetTicks > MAX_TARGET_TICKS
+                        || player.distanceTo(found) > SEARCH_RADIUS * 1.5) {
+                    skipped.add(targetId); // tidak tercapai/tidak mati, lewati
                     targetId = -1;
+                    releaseAll(client);
                 } else {
                     chicken = found;
                 }
             } else {
+                // Ayam mati atau hilang -> jeda sebentar lalu cari ayam lain
                 targetId = -1;
+                cooldown = 6 + RNG.nextInt(8);
+                releaseAll(client);
+                return;
             }
         }
 
-        // 2) Kalau belum ada target, pilih ayam terdekat yang belum diklik lalu kunci
+        // 2) Pilih ayam terdekat yang belum dilewati, lalu kunci
         if (chicken == null) {
             Box area = player.getBoundingBox().expand(SEARCH_RADIUS);
             Optional<ChickenEntity> nearest = client.world
                     .getEntitiesByClass(ChickenEntity.class, area,
-                            c -> c.isAlive() && !clicked.contains(c.getId()))
+                            c -> c.isAlive() && !skipped.contains(c.getId()))
                     .stream()
                     .min(Comparator.comparingDouble(player::squaredDistanceTo));
 
             if (nearest.isEmpty()) {
-                stopMoving(client);
+                releaseAll(client);
                 return;
             }
             chicken = nearest.get();
@@ -119,6 +122,7 @@ public class AutoChickenClient implements ClientModInitializer {
             targetTicks = 0;
         }
 
+        // Menoleh halus ke arah ayam
         double dx = chicken.getX() - player.getX();
         double dy = (chicken.getY() + chicken.getHeight() / 2) - player.getEyeY();
         double dz = chicken.getZ() - player.getZ();
@@ -139,26 +143,18 @@ public class AutoChickenClient implements ClientModInitializer {
         float absYaw = Math.abs(yawDiff);
 
         if (dist > REACH) {
+            // Jalan mendekat, tahan klik kanan dilepas
             boolean facing = absYaw < 40f;
+            client.options.useKey.setPressed(false);
             client.options.forwardKey.setPressed(facing);
             client.options.sprintKey.setPressed(facing && dist > 6.0 && absYaw < 20f);
             client.options.jumpKey.setPressed(facing && player.horizontalCollision);
         } else {
-            stopMoving(client);
-            if (absYaw < 12f) {
-                ActionResult result = ActionResult.PASS;
-                if (client.crosshairTarget instanceof EntityHitResult ehr
-                        && ehr.getEntity() == chicken) {
-                    result = client.interactionManager.interactEntityAtLocation(
-                            player, chicken, ehr, Hand.MAIN_HAND);
-                }
-                if (!result.isAccepted()) {
-                    client.interactionManager.interactEntity(player, chicken, Hand.MAIN_HAND);
-                }
-                clicked.add(chicken.getId());
-                targetId = -1;
-                cooldown = 15 + RNG.nextInt(15);
-            }
+            // Sudah dekat: berhenti jalan, tahan klik kanan ke ayam
+            client.options.forwardKey.setPressed(false);
+            client.options.sprintKey.setPressed(false);
+            client.options.jumpKey.setPressed(false);
+            client.options.useKey.setPressed(absYaw < 15f);
         }
     }
-}
+                                        }
